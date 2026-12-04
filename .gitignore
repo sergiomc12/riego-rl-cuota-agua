@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+*.tmp
+*.aux
+*.log
+*.out
+*.synctex.gz
+articulo/articulo_riego_rl.pdf

@@ -1,0 +1,359 @@
+\documentclass[conference,letterpaper]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-nodecimaldot,es-noshorthands]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{cite}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,babel}
+
+\renewcommand\IEEEkeywordsname{Palabras clave}
+% Lo que el grupo debe completar antes de entregar.
+\newcommand{\completar}[1]{\textcolor{red}{[#1]}}
+
+\begin{document}
+
+\title{Riego diario con cuota de agua:\\
+control tabular frente al óptimo exacto\\[6pt]
+\large Introducción a Aprendizaje por Refuerzo (MIA-08)\\
+Docente: MEng. Maria Fernanda Tejada Begazo\\
+Grupo 6 -- Sección A}
+
+\newcommand{\integrante}[2]{\begin{tabular}[t]{@{}c@{}}{\small #1}\\
+\textit{Maestría en Inteligencia Artificial}\\
+\textit{FIIS -- UNI}\\
+Lima, Perú\\
+#2\end{tabular}}
+\author{\footnotesize\setlength{\tabcolsep}{0pt}%
+\begin{tabular}{@{}c@{\hspace{7pt}}c@{\hspace{7pt}}c@{\hspace{7pt}}c@{}}
+\integrante{Flavio César Amayo Gamboa}{flavio.amayo.g@uni.pe} &
+\integrante{Gustavo Adolfo Huarcaya Delgado}{gustavo.huarcaya.d@uni.pe} &
+\integrante{Jhordy Joel Maximiliano Cusi}{jmaximilianoc@uni.pe} &
+\integrante{Sergio Mondragon Contreras}{sergio.mondragon.c@uni.pe}
+\end{tabular}}
+
+\maketitle
+
+\begin{abstract}
+La agricultura usa la mayor parte del agua consumida en el Perú, y decidir cuánto regar con una cuota limitada y clima incierto es un problema secuencial. Lo modelamos como un proceso de decisión de Markov de 15 días y 5\,400 estados, con un simulador propio de parámetros ilustrativos. Implementamos SARSA, Expected SARSA, Q-learning y Double Q-learning tabulares y evaluamos cada política aprendida de forma exacta contra el óptimo obtenido con programación dinámica. Con tasa de aprendizaje 0.1 y 300\,000 episodios, los cuatro alcanzan un valor entre 9.53 y 9.82, por encima de la mejor regla fija de umbral (8.61) y por debajo del óptimo (10.69). Con tasa decreciente todos mejoran y el orden cambia: Q-learning pasa al primer lugar con 10.37, el 97.6\% de la distancia entre regar al azar y el óptimo. El cálculo exacto muestra además que en este problema no hace falta racionar: una tabla extraída de la solución óptima que solo mira humedad y clima iguala prácticamente al óptimo, y ninguna corrida aprendida la alcanza. Cuando la recompensa llega solo al final de la temporada, la regla de umbral supera a los cuatro. El riesgo de perder el cultivo, 16.7\% incluso con la política óptima, depende sobre todo de la cuota de agua. Qué algoritmo queda primero depende de la tasa de aprendizaje y de la exploración. Con un modelo disponible, un cálculo exacto permite saber antes de entrenar si el problema exige la planificación que motivó su diseño.
+\end{abstract}
+
+\begin{IEEEkeywords}
+aprendizaje por refuerzo, proceso de decisión de Markov, diferencia temporal, Q-learning, programación del riego, sensibilidad a hiperparámetros
+\end{IEEEkeywords}
+
+\section{Introducción}
+En el Perú, según las cuentas del agua de la Autoridad Nacional del Agua citadas en~\cite{galarza}, la agricultura concentra el 85.9\% del uso consuntivo. Programar el riego es decidir en secuencia: el agua aplicada hoy cambia la humedad de los días siguientes, el clima es incierto y, cuando hay una cuota, cada unidad gastada deja de estar disponible.
+
+\textit{Problema.} Una parcela dispone de 14 unidades de agua para una temporada de 15 días. Las \emph{entradas} de cada decisión son el día, la humedad del suelo, el agua que queda y el clima de esa mañana. La \emph{salida} es el número de unidades a regar: 0, 1 o 2. Se busca acumular crecimiento sin perder el cultivo y sin gastar agua que no aporta; en concreto, que el agente aprenda a mantener la humedad en la banda 3 a 5 y a usar el clima observado. Al plantearlo esperábamos además que tuviera que reservar agua para los días 6 a 10, que el modelo hace más sensibles; el cálculo exacto muestra que no es necesario (Sección~IV-C). Consideramos satisfactoria una política que (i) supere a la mejor regla fija de umbral y (ii) cubra al menos el 90\% de la distancia en valor entre regar al azar y el óptimo.
+
+\textit{Enfoque.} El agente no conoce las probabilidades del clima ni del suelo y aprende interactuando con un simulador. Elegimos métodos tabulares porque el estado es discreto y pequeño, y una tabla lo representa sin error de aproximación; una red profunda no haría falta. Ese mismo tamaño permite calcular el óptimo exacto y medir cada método contra una referencia conocida; como la programación dinámica necesita las probabilidades, aquí solo sirve para medir. El entorno es propio y, a diferencia de los ejemplos del curso (rejillas, \emph{blackjack}, alquiler de coches de Jack), combina un recurso que no se repone, clima estocástico, horizonte finito con el día dentro del estado y un óptimo exacto calculable.
+
+Las contribuciones de este trabajo son:
+\begin{itemize}
+\item Un proceso de decisión de Markov de riego con cuota de agua, implementado con la interfaz de Gymnasium, junto con su modelo exacto para evaluar.
+\item Una implementación propia de cuatro métodos de control tabular, con evaluación sin ruido de muestreo de cada política aprendida.
+\item Una evaluación con 520 entrenamientos: comparación con líneas base, cambios de hiperparámetros, recompensa y clima, análisis de errores y costo de cómputo.
+\item Un diagnóstico exacto de qué parte del estado usa la política óptima, que muestra que en este modelo la cuota limita el valor alcanzable pero no obliga a racionar.
+\end{itemize}
+
+El resto del artículo se organiza así: la Sección~II revisa trabajos relacionados; la Sección~III describe la metodología; la Sección~IV presenta los resultados, que se discuten en la Sección~V; la Sección~VI concluye.
+
+\section{Trabajos relacionados}
+\textit{Control por diferencia temporal.} Partimos de cuatro métodos clásicos~\cite{sutton}: SARSA~\cite{rummery}, que aprende el valor de la política que ejecuta; Q-learning~\cite{watkins}, que aprende sobre la política greedy; Expected SARSA~\cite{vanseijen}, que reemplaza la acción siguiente sorteada por su esperanza; y Double Q-learning~\cite{vanhasselt}, que usa dos tablas para reducir el sesgo del máximo. La convergencia exige visitar todos los pares y reducir el paso de aprendizaje~\cite{watkins}, y en los métodos on-policy, además, una política que se vuelva greedy en el límite~\cite{singh}. Sobre la recompensa, solo ciertas transformaciones garantizan conservar la política óptima~\cite{ng}. Los comparamos en un mismo problema con evaluación exacta porque forman tres pares que cambian un solo elemento: SARSA frente a Q-learning (on-policy u off-policy), SARSA frente a Expected SARSA (acción siguiente sorteada o promediada) y Q-learning frente a Double Q-learning (un estimador o dos). Monte Carlo control, viable con episodios de 15 pasos, y SARSA($\lambda$) quedan fuera porque cambian además la longitud del retorno que sirve de objetivo.
+
+\textit{Programación del riego.} Bras y Cordova~\cite{bras} formularon la asignación de agua dentro de la temporada como programación dinámica estocástica sobre la humedad del suelo, con el modelo conocido. Sun \emph{et al.}~\cite{sun} aplicaron diferencia temporal con modelos neuronales del agua del suelo y del rendimiento. Los trabajos posteriores usan aprendizaje profundo: Yang \emph{et al.}~\cite{yang} argumentan que el espacio de estados limitado de los métodos tradicionales no representa bien un campo real; Chen \emph{et al.}~\cite{chen} entrenan una red Q profunda con pronósticos de corto plazo para arroz en Nanchang y reportan un ahorro de 23~mm de riego frente a la inundación convencional sin pérdida significativa de rendimiento; Alibabaei \emph{et al.}~\cite{alibabaei} reportan, en tomate en Portugal y con un entorno aprendido por redes recurrentes, 11\% más productividad y 20--30\% menos agua que un riego fijo; Ding y Du~\cite{ding} llevan el control a seis almendros durante 15 días y reportan hasta 9.52\% de ahorro de agua. Esos estudios buscan desempeño agronómico con modelos calibrados o aprendidos. El nuestro usa un problema pequeño y sintético para estudiar métodos tabulares frente a un óptimo conocido, por lo que sus cifras no son comparables con las anteriores.
+
+\textit{Entornos de manejo de cultivos.} Una revisión de 2022 encontró pocas contribuciones de aprendizaje por refuerzo en apoyo a decisiones de cultivo~\cite{gautron}. CropGym~\cite{overweg} ofrece un entorno para fertilización nitrogenada basado en modelos de crecimiento. Nosotros implementamos un entorno mínimo sobre la interfaz de Gymnasium~\cite{towers}, cuya dinámica completa se puede enumerar.
+
+\section{Metodología}
+\subsection{Datos}
+No se usa un conjunto de datos externo: toda la experiencia la genera el simulador propio. Sus parámetros son ilustrativos y no están calibrados con ningún cultivo ni zona. Se fijaron en pruebas preliminares con cálculo exacto, buscando que el óptimo, la regla de umbral y el azar quedaran separados; el presupuesto de episodios se fijó con entrenamientos cortos previos. Esas pruebas no se reportan. Al ser experiencia simulada, no hay preprocesamiento ni aumento de datos.
+
+El entorno es estocástico, episódico, de horizonte finito y totalmente observable. No se adaptó ningún entorno existente: de Gymnasium~\cite{towers} (licencia MIT) se usan la clase base, los espacios discretos y el manejo de semillas.
+
+El clima del día es soleado, nublado o lluvioso y sigue una cadena de Markov. El cambio de humedad $\delta$ (lluvia menos evapotranspiración) depende del clima (Tabla~\ref{tab:dinamica}). El clima del primer día se sortea de la distribución estacionaria $(0.5,0.3,0.2)$.
+
+\begin{table}[t]
+\caption{Dinámica del simulador (caso base)}
+\label{tab:dinamica}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccc|l@{}}
+\toprule
+Clima hoy & \multicolumn{3}{c|}{Clima mañana (sol, nub., lluv.)} & $\delta$ (probabilidad) \\
+\midrule
+Soleado & 0.7 & 0.2 & 0.1 & $-3$(.1) $-2$(.5) $-1$(.3) $0$(.1) \\
+Nublado & 0.3 & 0.4 & 0.3 & $-2$(.1) $-1$(.6) $0$(.2) $+1$(.1) \\
+Lluvioso & 0.3 & 0.4 & 0.3 & $+1$(.5) $+2$(.3) $+3$(.2) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La Tabla~\ref{tab:datos} resume la experiencia usada. No hay partición de entrenamiento y prueba en el sentido supervisado: la experiencia de entrenamiento se genera en línea y la evaluación se calcula con las probabilidades del modelo, que el agente nunca recibe. Dos reservas sobre fuga de información: la regla de umbral se eligió conociendo el modelo, lo que favorece a la línea base; y el mejor $\alpha$ se eligió con las mismas semillas con que se reporta, lo que favorece a esa configuración.
+
+\begin{table}[t]
+\caption{Resumen de la experiencia generada}
+\label{tab:datos}
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+Elemento & Cantidad \\
+\midrule
+Estados no terminales (alcanzables) & 5\,400 (4\,020) \\
+Acciones / horizonte & hasta 3 / 15 pasos \\
+Episodios por entrenamiento & 300\,000 \\
+Transiciones por entrenamiento (base) & 4.16 a 4.19 millones \\
+Semillas (experimento 1 / resto) & 20 / 10 \\
+Entrenamientos distintos / transiciones & 520 / 2\,181 millones \\
+Evaluación & exacta, sin muestreo \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El muestreo, que es lo que ven los agentes, y la enumeración de transiciones, que usa la evaluación, comparten las reglas de humedad y recompensa pero tratan el azar de forma distinta. Para comprobar que describen el mismo proceso comparamos ambos: en 20\,000 episodios simulados de la regla de umbral el retorno medio fue $8.64\pm0.10$ (IC 95\%) frente al valor exacto 8.61, y la probabilidad de marchitez 0.180 en ambos.
+
+\subsection{Arquitectura propuesta}
+La Fig.~\ref{fig:arq} muestra los bloques. No hay componentes preentrenados: todas las entradas de la tabla empiezan en cero.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  bloque/.style={draw=black!70,rounded corners=2pt,fill=blue!5,align=center,font=\footnotesize,
+                 minimum height=9mm,text width=23mm},
+  medida/.style={bloque,fill=black!6,dashed},
+  flecha/.style={-{Stealth[length=2mm]},semithick},
+  rotulo/.style={font=\scriptsize,align=center}]
+\node[bloque] (env) {\textbf{RiegoEnv}\\simulador};
+\node[bloque,right=24mm of env] (q) {\textbf{Tabla $Q$}\\$5400\times3$};
+\node[bloque,below=11mm of q] (pol) {\textbf{Selección}\\$\varepsilon$-greedy};
+\node[bloque,below=11mm of env] (td) {\textbf{Actualización}\\diferencia temporal};
+\node[medida,above=8mm of q] (eval) {\textbf{Evaluador exacto}\\programación dinámica};
+\draw[flecha] (env) -- node[rotulo,above] {$s=(t,h,w,c)$} (q);
+\draw[flecha] (q) -- node[rotulo,right] {$Q(s,\cdot)$} (pol);
+\draw[flecha] (pol.south) -- ++(0,-4mm) -| node[rotulo,below,pos=0.25] {acción $a\in\{0,1,2\}$}
+  ([xshift=-5mm]env.west) -- (env.west);
+\draw[flecha] (env) -- node[rotulo,right] {$r,\;s'$} (td);
+\draw[flecha] (td) -- node[rotulo,above,sloped] {$\alpha\,e_t$} (q);
+\draw[flecha,dashed] (q) -- node[rotulo,right] {política greedy} (eval);
+\end{tikzpicture}
+\caption{Bloques del sistema. El evaluador (línea discontinua) usa las probabilidades del modelo solo para medir; no influye en el aprendizaje.}
+\label{fig:arq}
+\end{figure}
+
+\textit{Entorno.} Devuelve el índice del estado, un entero entre 0 y 5\,399 (5\,400 al terminar), y la recompensa. El día forma parte del estado, así que el fin de la temporada es un estado terminal y se señala con \texttt{terminated}.
+
+\textit{Tabla $Q$.} Dimensión $5\,400\times3$, de la que se guardan solo las 15\,120 acciones factibles (no se puede regar más que el agua disponible). Double Q-learning usa dos tablas.
+
+\textit{Selección de acciones.} $\varepsilon$-greedy con desempate al azar; Double Q-learning actúa sobre $Q_A+Q_B$. Al principio conviene explorar mucho, porque las tablas están en cero y los estados con poca agua solo aparecen después de gastarla. El descenso lineal y sus extremos son una elección convencional que no optimizamos; la Sección~IV-B los compara con valores fijos.
+
+\textit{Actualización.} Es la diferencia principal entre los métodos. Además, SARSA elige la acción siguiente antes de actualizar y esa es la que ejecuta.
+
+\textit{Evaluador.} Calcula el valor exacto de la política greedy (en Double Q-learning, sobre $(Q_A+Q_B)/2$), su probabilidad de marchitez, el agua y los días en la banda óptima de humedad.
+
+\subsection{Formulación y función de pérdida}
+El estado es $s=(t,h,w,c)$ con $t\in\{0,\dots,14\}$, humedad $h\in\{1,\dots,8\}$, agua $w\in\{0,\dots,14\}$ y clima $c$ (tres valores). Las acciones son $A(s)=\{0,\dots,\min(2,w)\}$. La dinámica es
+\begin{equation}
+h'=\min\{8,\max\{0,h+a+\delta\}\},\quad w'=w-a,\quad t'=t+1,
+\end{equation}
+con $\delta\sim P_\delta(\cdot\mid c)$ y $c'\sim P_c(\cdot\mid c)$. El estado cumple la propiedad de Markov, porque $\delta$ y $c'$ dependen solo de $c$, y todas sus variables son discretas, de modo que no hay que discretizar. El episodio empieza con $t=0$, $h=4$ y $w=14$, y termina si $h'=0$ (marchitez) o tras el día 15. La recompensa es
+\begin{equation}
+r=\begin{cases}
+-M-\kappa a, & h'=0,\\
+\rho_t\,g(h')-\kappa a, & h'>0,
+\end{cases}
+\end{equation}
+con $M=10$, $\kappa=0.1$, $\rho_t=2$ en los días 6 a 10 y 1 en el resto, y $g(h')=-0.5,\,0.3,\,1,\,1,\,1,\,0.3,\,-0.5,\,-0.5$ para $h'=1,\dots,8$. El descuento es $\gamma=1$: el horizonte es finito y no hay razón para que el crecimiento del día 12 valga menos que el del día 2. Los pesos se fijaron al diseñar el problema. $M=10$ es comparable al valor de una temporada completa, $\kappa=0.1$ hace que una unidad de agua cueste poco frente a un día de crecimiento y $\rho_t=2$ duplica el peso de la fase central. El óptimo cumple
+\begin{equation}
+V^*_t(s)=\max_{a\in A(s)}\sum_{s',r}P(s',r\mid s,a)\,\big[r+\gamma V^*_{t+1}(s')\big],
+\end{equation}
+con $V^*_{15}\equiv0$, y se calcula por inducción hacia atrás.
+
+Los cuatro métodos aplican $Q(s,a)\leftarrow Q(s,a)+\alpha\,e_t$, con el error $e_t=y_t-Q(s,a)$ y $Q(\text{terminal},\cdot)=0$. Cambia el objetivo $y_t$:
+\begin{align}
+\text{SARSA:}\quad & y_t=r+\gamma\,Q(s',a'),\\
+\text{Expected SARSA:}\quad & y_t=r+\gamma\textstyle\sum_{u}\pi_\varepsilon(u\mid s')\,Q(s',u),\\
+\text{Q-learning:}\quad & y_t=r+\gamma\max_{u}Q(s',u),\\
+\text{Double Q:}\quad & y_t=r+\gamma\,Q_B\big(s',\arg\max_{u}Q_A(s',u)\big),
+\end{align}
+donde $a'$ es la acción que se ejecutará después; $\pi_\varepsilon(u\mid s)=\varepsilon/|A(s)|+(1-\varepsilon)/|G(s)|$ si $u$ está en el conjunto $G(s)$ de acciones que empatan en el máximo, y $\varepsilon/|A(s)|$ si no; y en Double Q-learning una moneda decide en cada paso cuál de las tablas $Q_A$, $Q_B$ se actualiza. La función de pérdida implícita es $\tfrac12 e_t^2$: cada actualización es un paso de semigradiente sobre ella, con el objetivo $y_t$ tratado como constante.
+
+Los cuatro suponen un estado de Markov observable, un número finito de estados y acciones y una dinámica fija. SARSA supone además que la política valorada es la que genera los datos; su objetivo depende de la acción sorteada, lo que añade varianza. Expected SARSA requiere las probabilidades $\pi_\varepsilon$ y elimina ese sorteo a cambio de recorrer las acciones en cada paso. Q-learning admite que actúe otra política, siempre que visite todos los pares, y su máximo sobre estimaciones ruidosas tiende a sobrestimar. Double Q-learning supone que sus dos tablas se estiman con muestras distintas; cada una recibe la mitad de las actualizaciones y puede subestimar. Ninguno generaliza entre estados.
+
+\subsection{Entrenamiento y métricas}
+Se aprende en línea, una transición cada vez, sin optimizador, lotes, regularización ni repetición de experiencia. En la configuración base $\alpha=0.1$ constante, $\varepsilon$ baja de 1 a 0.05 durante el 60\% de los episodios, $Q_0=0$ y se para a los 300\,000 episodios, sin parada anticipada. Los cuatro métodos comparten entorno, presupuesto, exploración y semillas: 0 a 19 en el experimento 1 y 0 a 9 en los demás, y cada semilla fija el generador del agente y el del entorno. La variante de tasa decreciente usa $\alpha_n(s,a)=\max\{0.02,\,n(s,a)^{-0.6}\}$, con $n(s,a)$ el número de actualizaciones del par (en Double Q-learning, contado en cada tabla). Con $\alpha$ constante o con piso, $\varepsilon$ final positivo y presupuesto finito no aplican las garantías de convergencia~\cite{watkins,singh}; los resultados son empíricos.
+
+La métrica principal es el \emph{valor} $V$: retorno esperado desde el estado inicial con la política greedy, sin exploración. El \emph{\% de rango} es $100\,(V-V_{\text{azar}})/(V^*-V_{\text{azar}})$. Se reportan además la probabilidad de marchitez, el agua usada, los días con humedad 3 a 5 y el \emph{acuerdo} (fracción de decisiones óptimas, ponderada por los estados que visita el óptimo). Las medidas físicas acompañan a $V$ porque dos políticas de valor parecido pueden gastar distinta cantidad de agua. Se informa media $\pm$ desviación estándar muestral entre semillas (el cuaderno da, para las mismas corridas, intervalos de confianza del 95\%). Las diferencias entre algoritmos se contrastan con la prueba de Welch y la corrección de Holm; con 10 o 20 semillas los valores $p$ son orientativos. El código se ejecutó en CPU (Sección~IV-D).
+
+\section{Resultados}
+\subsection{Comparación con la línea base}
+La Tabla~\ref{tab:principal} reúne las referencias y los algoritmos. La línea base es la mejor de diez reglas de umbral: si no llueve y $h\le3$, regar 2 unidades. Esa familia tiene un solo umbral y una sola dosis, y trata igual los días soleados y los nublados. Con $\alpha=0.1$ los cuatro la superan en las 20 semillas. El criterio del 90\% ($V\ge9.37$) se cumple en las 20 semillas con Expected SARSA, Q-learning y Double Q-learning, y en 19 de 20 con SARSA (peor semilla: 9.09). Expected SARSA queda por encima de los otros tres (diferencias de 0.18 a 0.29; $p<0.001$) y SARSA por encima de Double Q-learning (0.11; $p=0.029$). No se distinguen SARSA de Q-learning ($p=0.15$) ni Q-learning de Double Q-learning ($p=0.055$). Estos valores $p$, y los demás salvo que se diga otra cosa, llevan la corrección de Holm sobre los seis pares de cada configuración. Welch trata las muestras como independientes, aunque los cuatro usan las mismas semillas; con una prueba $t$ pareada por semilla, la ventaja de SARSA sobre Double Q-learning deja de ser significativa ($p=0.071$) y las demás conclusiones se mantienen. Las diferencias entre algoritmos son menores que lo que a todos les falta para el óptimo (0.87 a 1.15). La mayor parte de esa distancia es crecimiento no obtenido (0.77 a 1.02); el agua gastada de más cuesta entre 0.07 y 0.10, y la marchitez adicional, menos de 0.04.
+
+\begin{table*}[t]
+\caption{Resultados en el problema base (media $\pm$ desviación estándar entre semillas). En negrita, el mejor de cada bloque aprendido. $^{\dagger}$Construida a partir de la solución óptima (Sección~IV-C), por lo que requiere el modelo}
+\label{tab:principal}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\input{tablas/principal}
+\end{table*}
+
+La Fig.~\ref{fig:curvas} separa el rendimiento \emph{al entrenar} del de la política \emph{evaluada}. En el último 10\% de los episodios, todavía con $\varepsilon=0.05$, el retorno medio fue 9.10 (SARSA), 9.20 (Expected SARSA), 8.98 (Q-learning) y 8.93 (Double Q-learning), y el cultivo se perdió en el 17.6 a 17.9\% de los episodios. Promediado entre semillas, ese retorno difiere en menos de 0.05 del valor exacto de la política exploratoria final; por semilla la diferencia llega a 0.67 en SARSA y no pasa de 0.19 en los demás, porque una cifra promedia las políticas de los últimos 30\,000 episodios y la otra mide solo la última. La política greedy final vale entre 0.57 y 0.59 puntos más que la exploratoria. La curva promedio de Expected SARSA alcanza el 90\% a los 130\,000 episodios, la de SARSA a los 160\,000, la de Q-learning a los 200\,000 y la de Double Q-learning a los 210\,000. En los últimos 50\,000 episodios algunos métodos todavía ganaban cerca de 0.1 puntos, así que el presupuesto no alcanzó una meseta clara.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figuras/curvas}
+\caption{Aprendizaje en el problema base (20 semillas; la banda es $\pm1$ desviación estándar). La subida casi recta de (a) hasta el episodio 180\,000 refleja en buena parte que $\varepsilon$ va bajando.}
+\label{fig:curvas}
+\end{figure*}
+
+Con $\alpha=0.1$, lo que cada tabla estima en el estado inicial, menos el valor real de la política que intenta valorar, fue $-0.05$ (SARSA; no se distingue de cero, prueba $t$ de una muestra, $p=0.29$), $-0.11$ (Expected SARSA), $+0.17$ (Q-learning) y $-0.84$ (Double Q-learning). En este último la estimación es el máximo de $(Q_A+Q_B)/2$, que difiere del estimador cruzado de la actualización.
+
+\subsection{Estudio de ablación}
+La Tabla~\ref{tab:ablacion} cambia un componente a la vez respecto de la configuración base y mide el \% de rango, siempre contra el óptimo del problema resultante. La excepción es la recompensa que paga solo al cosechar, que cambia a la vez la señal diaria, la penalización y el premio final. La Fig.~\ref{fig:sensibilidad} muestra los dos hiperparámetros en unidades de $V$. Como factores del problema elegimos la recompensa, que define el objetivo; la varianza del clima, que limita lo alcanzable; y la cuota de agua, que es la restricción central.
+
+\begin{table*}[t]
+\caption{Ablación: \% de rango al cambiar un componente (media $\pm$ desviación estándar, 20 semillas en la base y 10 en el resto). $V^*$ es el óptimo de cada variante y ``Regla'' el \% de rango de su mejor regla de umbral}
+\label{tab:ablacion}
+\centering
+\footnotesize
+\input{tablas/ablacion}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figuras/sensibilidad}
+\caption{Sensibilidad a $\alpha$ y a $\varepsilon$ (media $\pm$ desviación estándar, 10 semillas). Línea discontinua: criterio del 90\%; línea continua: regla de umbral.}
+\label{fig:sensibilidad}
+\end{figure*}
+
+\textit{Tasa de aprendizaje.} $\alpha=0.3$ es el peor valor para los cuatro ($V$ entre 8.73 y 8.90) y ninguna semilla cumple el criterio. La tasa decreciente es la mejor para los cuatro (9.86 a 10.37). El orden entre algoritmos cambia: con 0.02, Q-learning queda último y cumple el criterio en 1 de 10 semillas (los demás, en las 10); con 0.05, Double Q-learning es último y lo cumple en 3 de 10; con tasa decreciente, Q-learning queda primero, 0.38 puntos sobre Expected SARSA (IC 95\%: 0.33 a 0.42), con un acuerdo de 0.88.
+
+\textit{Exploración.} Con $\varepsilon=0.01$ fijo ninguna semilla cumple el criterio y Double Q-learning es el más perjudicado. Con 0.1 fijo, Q-learning y Double Q-learning mejoran respecto del calendario decreciente (Welch sin ajuste, $p<0.002$) y SARSA y Expected SARSA no cambian de forma apreciable ($p\ge0.60$). Con 0.3 fijo la política greedy sigue siendo buena (9.49 a 9.80) y gana Double Q-learning ($p<0.001$ frente a cada uno), pero al entrenar el cultivo muere en el 22 a 23\% de los episodios: 21.8\% y 21.7\% con SARSA y Expected SARSA frente a 23.1\% con los dos métodos off-policy.
+
+\textit{Recompensa.} Quitar la penalización por marchitez ($M=0$) cambia poco la conducta: la marchitez óptima pasa de 16.75\% a 17.31\%. En el cálculo exacto, subir $M$ de 10 a 100 casi no la cambia (de 16.75\% a 16.72\%). En cambio, al pagar solo al cosechar ($+10$ si el cultivo llega vivo, menos el costo del agua), los cuatro aprenden políticas que gastan más agua y pierden más cultivos que el óptimo de ese mismo problema, y quedan por debajo de su mejor regla de umbral, que allí es $h\le4$, 2 unidades (Tabla~\ref{tab:cosecha}). El óptimo de esa recompensa no pide gastar más (9.44 unidades, frente a 9.79 en el caso base): el exceso es un fallo de aprendizaje con una señal tan escasa. En esa variante el criterio de éxito \emph{no} se cumple. La distancia entre azar y óptimo es allí pequeña (2.4 puntos frente a 13.2), lo que hace más sensibles los porcentajes.
+
+\begin{table}[t]
+\caption{Recompensa solo al cosechar: medidas físicas}
+\label{tab:cosecha}
+\centering
+\footnotesize
+\input{tablas/cosecha}
+\end{table}
+
+\textit{Clima.} Las variantes cambian la dispersión de $\delta$ y conservan su media en cada tipo de clima (Tabla~\ref{tab:clima}). Con más varianza el valor alcanzable baja ($V^*$: 12.72, 10.69, 8.24) y la marchitez que ni el óptimo evita sube (14.6, 16.7 y 20.9\%). La fracción que cubren los algoritmos no sigue una tendencia: el caso base queda por debajo de las dos variantes y, de varianza baja a alta, SARSA, Expected SARSA y Double Q-learning apenas cambian mientras Q-learning baja de 93.4 a 92.6\%. Con varianza alta la mejor regla de umbral es $h\le4$, 2 unidades. Como la humedad se recorta en 0 y 8, no es una comparación de varianza pura.
+
+\begin{table}[t]
+\caption{Cambio de humedad $\delta$ (probabilidad) en las variantes de clima}
+\label{tab:clima}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\input{tablas/clima}
+\end{table}
+
+\textit{Cuota de agua.} La Tabla~\ref{tab:cuota} muestra la política óptima, calculada sin entrenamiento. Con 8 unidades el cultivo muere la mitad de las veces; con 20, el 2.5\%.
+
+\begin{table}[t]
+\caption{Política óptima según la cuota de agua (cálculo exacto)}
+\label{tab:cuota}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tablas/cuota}
+\end{table}
+
+\subsection{Interpretabilidad y análisis de errores}
+La política tabular se puede leer directamente (Fig.~\ref{fig:politicas}). Con sol, la óptima es una regla simple: 2 unidades si $h\le3$, 1 si $h=4$ y nada por encima. Las aprendidas reproducen la zona seca y muestran una frontera irregular alrededor de $h=4$ y 5. Las celdas claras con casi toda el agua aún disponible en los días 9 y 13 corresponden a estados que casi nunca se visitan.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figuras/politicas}
+\caption{Unidades de riego con clima soleado, según humedad y agua disponible (semilla 0). En los estados no visitados por el agente los valores empatan y se pinta la acción menor.}
+\label{fig:politicas}
+\end{figure*}
+
+Las aprendidas también distinguen el clima, pero riegan de más con los tres: en las decisiones con sol, nublado y lluvia, la óptima usa en promedio 1.11, 0.39 y 0.003 unidades, y las aprendidas (semilla 0), de 1.28 a 1.39, de 0.54 a 0.63 y de 0.20 a 0.29.
+
+La Tabla~\ref{tab:errores} compara cada decisión con $Q^*$. Los métodos aprendidos fallan sobre todo por regar de más (17 a 26\% de las decisiones, frente a menos de 3\% por regar de menos). Con el suelo seco fallan menos (4 a 7\% de esas decisiones), aunque bastante más que la regla de umbral (0.6\%), que falla al revés. El acuerdo no ordena las políticas por valor: la regla tiene un acuerdo parecido al de las aprendidas (0.78 frente a 0.74 a 0.77), pero cada error le cuesta más. Un caso concreto es una temporada con lluvia del día 6 al 9: con el suelo ya en humedad 8, la política de Expected SARSA (semilla 0) riega 2 unidades el día 8 y 1 el día 9, donde la óptima no riega, y termina usando 9 unidades frente a 6.
+
+\begin{table}[t]
+\caption{Decisiones no óptimas en porcentaje, ponderadas por los estados que visita el óptimo, y pérdida media de valor por error (semilla 0). La columna $h\le2$ es el porcentaje dentro de las decisiones con suelo seco. En los empates se toma la acción menor; $V$, en cambio, los reparte}
+\label{tab:errores}
+\centering
+\footnotesize
+\input{tablas/errores}
+\end{table}
+
+\textit{¿Hace falta racionar?} Para saber qué parte del estado usa la política óptima construimos una tabla que ignora el día y el agua restante: para cada humedad y clima toma la acción óptima más frecuente, recortada solo si no queda agua suficiente. Resulta una regla corta: con sol, 2 unidades si $h\le3$ y 1 si $h=4$; nublado, 2 si $h\le2$ y 1 si $h=3$; con lluvia, 1 solo si $h=1$. Pierde 0.00002 puntos frente al óptimo (Tabla~\ref{tab:principal}). Construida del mismo modo en cada variante de clima, recompensa y cuota (de 6 a 20 unidades), pierde como mucho 0.04 frente al óptimo de esa variante. En este modelo, por tanto, la cuota limita el valor alcanzable (Tabla~\ref{tab:cuota}) pero no obliga a reservar agua: basta regar según la humedad y el clima mientras quede. Ninguna corrida con la recompensa base alcanza esa tabla (la mejor llegó a 10.49).
+
+\subsection{Costo computacional}
+Equipo: Intel Core i9-14900K (24 núcleos, 32 hilos), 128~GB de RAM, Windows~11, Python~3.12.13. No se usó GPU (0 horas). Medido en un solo núcleo, un entrenamiento de la configuración base tarda 18.0~s (SARSA), 24.3~s (Expected SARSA), 22.3~s (Q-learning) y 26.1~s (Double Q-learning); con la media, los 520 entrenamientos equivalen a unas 3.3 horas de núcleo. Con 20 procesos en paralelo, las dos corridas completas que hicimos tardaron 928 y 1\,181~s de reloj, es decir, 5.2 y 6.6 horas-proceso (en paralelo cada entrenamiento va más lento). Esas cifras no incluyen las pruebas preliminares. El modelo exacto, el óptimo y sus métricas se calculan en 0.19~s. Usar la política (un máximo sobre tres valores) toma cerca de 0.3~$\mu$s por decisión en Python. No estimamos la huella de carbono.
+
+La segunda corrida completa, con las mismas semillas y en el mismo equipo, reprodujo exactamente las 680 filas de resultados (las corridas base se repiten en cada experimento que las usa).
+
+\section{Discusión}
+\textit{Qué se observó.} Los cuatro métodos resuelven el problema base según el criterio planteado, con la excepción de una semilla de SARSA. La mayor parte de su distancia al óptimo es crecimiento no obtenido. Logran menos días en la banda óptima (9.59 a 9.75 frente a 10.14) y gastan más agua (10.5 a 10.75 unidades frente a 9.79), mientras la marchitez (17.0 a 17.1\%) queda cerca de la óptima (16.7\%). El problema resultó además más simple de lo planteado, porque una regla que ignora el día y el agua restante vale casi lo mismo que el óptimo.
+
+\textit{Interpretación.} Estas explicaciones son compatibles con lo observado, pero ningún experimento las aísla. Los agentes aprenden mejor a reaccionar ante el suelo seco que a abstenerse cuando no hace falta regar; el agua cuesta poco frente a la señal de crecimiento y quedarse corto puede matar el cultivo, lo que probablemente empuja hacia el riego de más. No sabemos por qué ayuda la tasa decreciente. No basta con que el paso termine siendo pequeño, porque con $\alpha=0.02$ constante Q-learning obtiene su peor resultado entre las tasas pequeñas (9.25). El calendario empieza en 1 y supera 0.1 durante las primeras 46 actualizaciones de cada par, así que combina pasos iniciales grandes con un promedio posterior. Q-learning podría ser el más beneficiado porque su objetivo no depende de $\varepsilon$, aunque Double Q-learning comparte esa propiedad y mejora menos. Con la recompensa al final, un método de un paso propaga la señal hacia atrás de a un estado por visita. Con mucha exploración, el objetivo on-policy incluye los errores que la propia exploración cometerá y favorece dejar margen, como en el ejemplo del acantilado~\cite{sutton}.
+
+\textit{Relación con la teoría.} Expected SARSA elimina del objetivo la varianza que añade sortear la acción siguiente~\cite{vanseijen}. En la dispersión del valor final entre semillas, en cambio, no observamos una diferencia consistente con SARSA: Expected SARSA tuvo la mayor desviación en 8 de las 12 configuraciones. El máximo sobre estimaciones ruidosas produce un sesgo positivo y el estimador doble puede producir uno negativo~\cite{vanhasselt}. Double Q-learning terminó con sesgo negativo en todas las tasas y exploraciones probadas, aunque nuestra medida toma el máximo del promedio de las dos tablas y no aísla el sesgo del estimador doble. El de Q-learning cambia de signo con $\alpha$: $+0.17$ con 0.1 y $+0.48$ con 0.3, pero $-0.10$ con 0.02. Con $\alpha=0.02$ también SARSA y Expected SARSA subestiman ($-0.84$ y $-0.79$), de modo que parte del sesgo negativo puede deberse a que las estimaciones tardan en subir desde $Q_0=0$. La poca influencia de la penalización podría explicarse porque perder el cultivo ya anula todo el crecimiento futuro; las variantes de recompensa definen problemas distintos, porque no son de las transformaciones que conservan la política óptima~\cite{ng}.
+
+\textit{Frente a lo publicado.} Los trabajos recientes de riego que citamos usan estados continuos o más ricos y redes profundas. Nuestros resultados no permiten estimar cuánta agua ahorraría un método en campo. De ellos salen dos precauciones para otras comparaciones. Con un solo juego de hiperparámetros habríamos concluido que Expected SARSA es el mejor, pero con tasa decreciente queda por detrás de Q-learning. Además, un estado que incluye una cuota puede no exigir que se planifique su uso, y eso debe comprobarse antes de atribuir a un método esa capacidad.
+
+\textit{Limitaciones.} La principal es que el problema no evalúa el racionamiento que motivó su planteamiento. Además, los parámetros son inventados; la humedad se observa sin error; el clima es una cadena de primer orden; no hay precios ni rendimiento final; no se separaron semillas para elegir hiperparámetros; los experimentos de recompensa y clima usan $\alpha=0.1$, que no es el mejor; los mapas y el análisis de errores usan una sola semilla; solo se probaron métodos de un paso; y la tabla no generaliza entre estados.
+
+\textit{Riesgos e impacto.} Las políticas no deben usarse para regar un cultivo real: no están calibradas ni validadas en campo. Aprender en la propia parcela no es viable, porque 300\,000 episodios son 300\,000 temporadas y explorar significa perder cosechas; haría falta un modelo calibrado y transferir lo aprendido, con vigilancia de sensores defectuosos. Una recompensa poco informativa puede dejar políticas que gastan mucha más agua de la necesaria, como las aprendidas con pago al cosechar, aunque el óptimo de esa misma recompensa no lo haga. El principal sesgo posible es de diseño, porque los parámetros del simulador se fijaron buscando que las referencias quedaran separadas. El trabajo no usa datos personales. En un sistema real, la forma de fijar las cuotas afectaría quién asume el riesgo de perder el cultivo, una decisión que no corresponde al algoritmo.
+
+\section{Conclusiones}
+El tamaño del problema permitió medir cuánto le falta a cada método. En la configuración base esa distancia (0.87 a 1.15 puntos) supera las diferencias entre algoritmos y es sobre todo crecimiento no obtenido. Entre los valores probados, cambiar la tasa de aprendizaje movió el valor de cada método (de 1.05 a 1.64 puntos) más que cambiar de método con la misma tasa (como mucho 0.53); la mejor combinación fue Q-learning con tasa decreciente, a 0.32 puntos del óptimo. Con la señal diaria de crecimiento, los métodos de un paso superaron a una regla sencilla, cosa que no lograron con el pago al cosechar. El problema salió además más simple de lo previsto: basta regar según la humedad y el clima, así que no sirve para comparar la capacidad de planificar el uso del agua.
+
+Como trabajo futuro: cambiar la dinámica para que racionar sea necesario, comprobándolo con el cálculo exacto antes de entrenar; probar SARSA($\lambda$) en la variante de pago al cosechar; elegir hiperparámetros con semillas distintas de las que se reportan; imponer una restricción explícita sobre la probabilidad de marchitez; y calibrar el simulador con datos de un cultivo y una zona.
+
+\section*{Contribuciones}
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{0.48\columnwidth}p{0.49\columnwidth}@{}}
+\toprule
+\textbf{Integrante} & \textbf{Tareas en las que participó} \\
+\midrule
+Flavio César Amayo Gamboa & Investigación, programación y pruebas \\
+Gustavo Adolfo Huarcaya Delgado & Investigación, programación y pruebas \\
+Jhordy Joel Maximiliano Cusi & Investigación, programación y pruebas \\
+Sergio Mondragon Contreras & Investigación, programación y pruebas \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section*{Disponibilidad de código y uso de herramientas de IA}
+El código, las pruebas, las instrucciones, los resultados guardados y un cuaderno reproducible se entregan junto con este artículo. Las tablas $Q$ de la semilla 0, con la configuración base y con tasa decreciente, están en \texttt{resultados/tablas\_q\_semilla0.npz}; las demás se reproducen volviendo a entrenar con las mismas semillas. El código del grupo es de uso libre bajo licencia MIT. Repositorio: \url{https://github.com/sergiomc12/riego-rl-cuota-agua}
+
+Se usó el asistente de IA Claude (Anthropic), mediante Claude Code, para proponer el problema y su formulación, escribir el código del entorno, los algoritmos, la evaluación y las pruebas, ejecutar los experimentos, generar tablas y figuras, buscar y comprobar referencias y redactar el cuaderno y este artículo. \completar{qué revisó, verificó o modificó el grupo}
+
+\begin{thebibliography}{00}
+\bibitem{galarza} E. Galarza Contreras, ``Agua: activo estratégico para el desarrollo sostenible del Perú. Análisis integral y propuesta de política pública,'' Universidad del Pacífico, Lima, 2025. [En línea]. Disponible: \url{https://agenda2026.up.edu.pe/wp-content/uploads/2025/08/Agua-activo-estrategico-para-el-desarrollo-sostenible-del-Peru_-Elsa-Galarza.pdf}
+\bibitem{sutton} R. S. Sutton and A. G. Barto, \emph{Reinforcement Learning: An Introduction}, 2nd ed. Cambridge, MA: MIT Press, 2018.
+\bibitem{rummery} G. A. Rummery and M. Niranjan, ``On-line Q-learning using connectionist systems,'' Cambridge University Engineering Department, Tech. Rep. CUED/F-INFENG/TR 166, 1994.
+\bibitem{watkins} C. J. C. H. Watkins and P. Dayan, ``Q-learning,'' \emph{Machine Learning}, vol. 8, pp. 279--292, 1992.
+\bibitem{vanseijen} H. van Seijen, H. van Hasselt, S. Whiteson, and M. Wiering, ``A theoretical and empirical analysis of Expected Sarsa,'' in \emph{Proc. IEEE Symp. Adaptive Dynamic Programming and Reinforcement Learning (ADPRL)}, 2009, pp. 177--184.
+\bibitem{vanhasselt} H. van Hasselt, ``Double Q-learning,'' in \emph{Advances in Neural Information Processing Systems}, vol. 23, 2010, pp. 2613--2621.
+\bibitem{singh} S. Singh, T. Jaakkola, M. L. Littman, and C. Szepesvári, ``Convergence results for single-step on-policy reinforcement-learning algorithms,'' \emph{Machine Learning}, vol. 38, pp. 287--308, 2000.
+\bibitem{ng} A. Y. Ng, D. Harada, and S. Russell, ``Policy invariance under reward transformations: Theory and application to reward shaping,'' in \emph{Proc. Int. Conf. Machine Learning (ICML)}, 1999, pp. 278--287.
+\bibitem{bras} R. L. Bras and J. R. Cordova, ``Intraseasonal water allocation in deficit irrigation,'' \emph{Water Resources Research}, vol. 17, no. 4, pp. 866--874, 1981.
+\bibitem{sun} L. Sun, Y. Yang, J. Hu, D. Porter, T. Marek, and C. Hillyer, ``Reinforcement learning control for water-efficient agricultural irrigation,'' in \emph{Proc. IEEE ISPA/IUCC}, 2017, pp. 1334--1341.
+\bibitem{yang} Y. Yang, J. Hu, D. Porter, T. Marek, K. Heflin, and H. Kong, ``Deep reinforcement learning-based irrigation scheduling,'' \emph{Transactions of the ASABE}, vol. 63, no. 3, pp. 549--556, 2020.
+\bibitem{chen} M. Chen, Y. Cui, X. Wang, H. Xie, F. Liu, T. Luo, S. Zheng, and Y. Luo, ``A reinforcement learning approach to irrigation decision-making for rice using weather forecasts,'' \emph{Agricultural Water Management}, vol. 250, art. 106838, 2021.
+\bibitem{alibabaei} K. Alibabaei, P. D. Gaspar, E. Assunção, S. Alirezazadeh, and T. M. Lima, ``Irrigation optimization with a deep reinforcement learning model: Case study on a site in Portugal,'' \emph{Agricultural Water Management}, vol. 263, art. 107480, 2022.
+\bibitem{ding} X. Ding and W. Du, ``Optimizing irrigation efficiency using deep reinforcement learning in the field,'' \emph{ACM Transactions on Sensor Networks}, vol. 20, no. 4, 2024.
+\bibitem{gautron} R. Gautron, O.-A. Maillard, P. Preux, M. Corbeels, and R. Sabbadin, ``Reinforcement learning for crop management support: Review, prospects and challenges,'' \emph{Computers and Electronics in Agriculture}, vol. 200, art. 107182, 2022.
+\bibitem{overweg} H. Overweg, H. N. C. Berghuijs, and I. N. Athanasiadis, ``CropGym: A reinforcement learning environment for crop management,'' arXiv:2104.04326, 2021.
+\bibitem{towers} M. Towers \emph{et al.}, ``Gymnasium: A standard interface for reinforcement learning environments,'' arXiv:2407.17032, 2024.
+\end{thebibliography}
+
+\end{document}

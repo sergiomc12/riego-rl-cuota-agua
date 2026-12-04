@@ -1,0 +1,24 @@
+\begin{tabular}{@{}lccccccr@{}}
+\toprule
+Política & $V$ & \% rango & \% marchitez & Agua (u.) & Días en banda & Acuerdo & Entradas $Q$ \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{Referencias (cálculo exacto, sin aprendizaje)}} \\
+Nunca regar & $-6.66$ & $-31.6$ & 91.5 & 0.00 & 2.35 & 0.55 & -- \\
+Aleatoria & $-2.49$ & 0.0 & 39.2 & 10.75 & 4.14 & 0.37 & -- \\
+Regla $h\le 3$, 2 u. (línea base) & 8.61 & 84.3 & 18.0 & 9.61 & 8.55 & 0.78 & -- \\
+Tabla humedad--clima$^{\dagger}$ (diagnóstico) & 10.69 & 100.0 & 16.7 & 9.79 & 10.14 & 1.00 & -- \\
+Óptima (PD) & 10.69 & 100.0 & 16.7 & 9.79 & 10.14 & 1.00 & -- \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{Aprendidas, $\alpha=0.1$ (20 semillas)}} \\
+SARSA & 9.64 $\pm$ 0.15 & 92.0 & 17.1 $\pm$ 0.2 & 10.56 $\pm$ 0.06 & 9.64 $\pm$ 0.12 & 0.74 $\pm$ 0.02 & 15\,120 \\
+Expected SARSA & \textbf{9.82} $\pm$ 0.10 & 93.4 & 17.0 $\pm$ 0.1 & 10.50 $\pm$ 0.06 & 9.75 $\pm$ 0.05 & 0.77 $\pm$ 0.02 & 15\,120 \\
+Q-learning & 9.58 $\pm$ 0.07 & 91.6 & 17.1 $\pm$ 0.1 & 10.63 $\pm$ 0.05 & 9.63 $\pm$ 0.06 & 0.75 $\pm$ 0.02 & 15\,120 \\
+Double Q-learning & 9.53 $\pm$ 0.07 & 91.2 & 17.1 $\pm$ 0.1 & 10.75 $\pm$ 0.03 & 9.59 $\pm$ 0.05 & 0.74 $\pm$ 0.02 & 30\,240 \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{Aprendidas, $\alpha$ decreciente (10 semillas)}} \\
+SARSA & 9.93 $\pm$ 0.03 & 94.2 & 16.8 $\pm$ 0.0 & 10.42 $\pm$ 0.03 & 9.83 $\pm$ 0.01 & 0.76 $\pm$ 0.01 & 15\,120 \\
+Expected SARSA & 9.99 $\pm$ 0.03 & 94.7 & 16.7 $\pm$ 0.0 & 10.37 $\pm$ 0.03 & 9.86 $\pm$ 0.01 & 0.76 $\pm$ 0.01 & 15\,120 \\
+Q-learning & \textbf{10.37} $\pm$ 0.06 & 97.6 & 16.8 $\pm$ 0.0 & 10.21 $\pm$ 0.02 & 10.01 $\pm$ 0.02 & 0.88 $\pm$ 0.02 & 15\,120 \\
+Double Q-learning & 9.86 $\pm$ 0.07 & 93.7 & 17.1 $\pm$ 0.0 & 10.71 $\pm$ 0.03 & 9.79 $\pm$ 0.03 & 0.80 $\pm$ 0.02 & 30\,240 \\
+\bottomrule
+\end{tabular}
